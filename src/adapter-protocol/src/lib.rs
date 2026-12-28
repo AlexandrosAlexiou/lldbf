@@ -121,6 +121,7 @@ pub enum RequestArguments {
     _excludeCaller(ExcludeCallerRequest),
     _setExcludedCallers(SetExcludedCallersRequest),
     _pythonMessage(serde_json::Value),
+    _frontend(FrontendRequest),
     #[serde(other)]
     unknown,
 }
@@ -176,6 +177,7 @@ pub enum ResponseBody {
     _excludeCaller(ExcludeCallerResponse),
     _setExcludedCallers,
     _pythonMessage,
+    _frontend(serde_json::Value),
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]

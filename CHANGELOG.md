@@ -1,5 +1,21 @@
 # Release Notes
 
+# lldbf 0.1.0
+
+Forked from CodeLLDB 1.12.3.
+
+### New
+- `lldbf`, a terminal frontend, in `tui/`.
+- `_frontend` adapter request: lists, creates, switches and deletes LLDB's breakpoints, locates `main`, writes to the debuggee's stdin.
+
+### Changed
+- CMake picks the toolchain for the host and downloads the matching LLDB package by itself.
+
+### Removed
+- The VS Code extension and its packaging, the TypeScript tests, and the Windows build.
+
+The notes below are CodeLLDB's.
+
 # 1.12.3
 
 ### Changed

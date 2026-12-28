@@ -121,10 +121,26 @@ impl SBTarget {
             })
         })
     }
-    pub fn breakpoint_create_by_name(&self, name: &str) -> SBBreakpoint {
+    pub fn num_breakpoints(&self) -> u32 {
+        cpp!(unsafe [self as "SBTarget*"] -> u32 as "uint32_t" {
+            return self->GetNumBreakpoints();
+        })
+    }
+    pub fn breakpoint_at_index(&self, index: u32) -> SBBreakpoint {
+        cpp!(unsafe [self as "SBTarget*", index as "uint32_t"] -> SBBreakpoint as "SBBreakpoint" {
+            return self->GetBreakpointAtIndex(index);
+        })
+    }
+    pub fn breakpoints<'a>(&'a self) -> impl Iterator<Item = SBBreakpoint> + 'a {
+        SBIterator::new(self.num_breakpoints(), move |index| self.breakpoint_at_index(index))
+    }
+    /// `module` limits the search to the module with this file name.
+    pub fn breakpoint_create_by_name(&self, name: &str, module: Option<&Path>) -> SBBreakpoint {
         with_cstr(name, |name| {
-            cpp!(unsafe [self as "SBTarget*", name as "const char*"] -> SBBreakpoint as "SBBreakpoint" {
-                return self->BreakpointCreateByName(name);
+            with_opt_cstr(module, |module| {
+                cpp!(unsafe [self as "SBTarget*", name as "const char*", module as "const char*"] -> SBBreakpoint as "SBBreakpoint" {
+                    return self->BreakpointCreateByName(name, module);
+                })
             })
         })
     }

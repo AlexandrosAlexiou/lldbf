@@ -25,6 +25,9 @@ fn main() {
         }
     }
 
+    // sbcommandinterpreter.rs specializes std::is_default_constructible, which newer versions of libc++ reject.
+    build_config.flag_if_supported("-Wno-invalid-specialization");
+
     // Generate C++ bindings
     build_config.build("src/lib.rs");
 

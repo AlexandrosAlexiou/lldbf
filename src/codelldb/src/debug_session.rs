@@ -1,6 +1,7 @@
 mod breakpoints;
 mod debugger_terminal;
 mod disassemble;
+mod frontend;
 mod launch;
 mod step_in;
 mod variables;
@@ -527,6 +528,9 @@ impl DebugSession {
                         RequestArguments::_pythonMessage(args) =>
                             self.handle_python_message(args)
                                 .map(|_| ResponseBody::_pythonMessage),
+                        RequestArguments::_frontend(args) =>
+                            self.handle_frontend(args)
+                                .map(|r| ResponseBody::_frontend(r)),
                         _=> bail!("Not implemented.")
                     }
                 }
