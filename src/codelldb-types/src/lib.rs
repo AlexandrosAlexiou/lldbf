@@ -164,6 +164,27 @@ pub struct SymbolsResponse {
     pub symbols: Vec<Symbol>,
 }
 
+/// What the lldbf frontend needs from the adapter that the debug adapter protocol has no request for.
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone)]
+#[serde(tag = "op", rename_all = "camelCase")]
+pub enum FrontendRequest {
+    /// List every breakpoint LLDB has, however it was made.
+    Breakpoints,
+    /// Source location of `main`; null without debug info.
+    Main,
+    /// Break on a function: the program's own if it has one of that name, otherwise whichever library's.
+    /// The condition is a native LLDB expression.  Returns the breakpoint id.
+    Function { name: String, cond: String, on: bool },
+    /// Delete breakpoints.
+    Delete { ids: Vec<u32> },
+    /// Enable or disable breakpoints.
+    Enable { ids: Vec<u32>, on: bool },
+    /// Set the native condition of a breakpoint; empty removes it.
+    Condition { id: u32, cond: String },
+    /// Write to the debuggee's stdin.
+    Stdin { text: String },
+}
+
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, Default)]
 #[serde(rename_all = "camelCase")]
 #[schemars(deny_unknown_fields)]

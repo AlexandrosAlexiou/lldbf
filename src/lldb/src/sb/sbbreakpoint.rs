@@ -55,6 +55,21 @@ impl SBBreakpoint {
             });
         });
     }
+    pub fn is_enabled(&self) -> bool {
+        cpp!(unsafe [self as "SBBreakpoint*"] -> bool as "bool" {
+            return self->IsEnabled();
+        })
+    }
+    pub fn set_enabled(&self, enabled: bool) {
+        cpp!(unsafe [self as "SBBreakpoint*", enabled as "bool"] {
+            self->SetEnabled(enabled);
+        })
+    }
+    pub fn is_one_shot(&self) -> bool {
+        cpp!(unsafe [self as "SBBreakpoint*"] -> bool as "bool" {
+            return self->IsOneShot();
+        })
+    }
     pub fn hit_count(&self) -> u32 {
         cpp!(unsafe [self as "SBBreakpoint*"] -> u32 as "uint32_t" {
             return self->GetHitCount();

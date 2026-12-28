@@ -331,7 +331,7 @@ impl DebugSession {
                     if req.name.starts_with("/re ") {
                         self.target.breakpoint_create_by_regex(&req.name[4..])
                     } else {
-                        self.target.breakpoint_create_by_name(&req.name)
+                        self.target.breakpoint_create_by_name(&req.name, None)
                     }
                 }
             };

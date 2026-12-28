@@ -7,6 +7,7 @@ members = [
   "src/lldb-stub",
   "src/lldb",
   "debuggee/rust",
+  "tui",
 ]
 resolver = "1"
 

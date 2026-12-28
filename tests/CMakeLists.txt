@@ -1,38 +1,16 @@
-
-# Tests that can be run under mocha
-set(AdapterTestsSrc
-    adapter.test.ts
-    util.test.ts
-    testUtils.ts
-)
+# Tests that drive the adapter over the debug adapter protocol, using the programs in debuggee/
 add_custom_command(
-    OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/adapter_tests.js
-    DEPENDS ${ExtensionFiles} ${AdapterTestsSrc} tsconfig.json
-    COMMAND ${NPM} run webpack -- --mode=${WebpackMode} --stats=minimal
-                                  --resolve-modules=${CMAKE_BINARY_DIR}/generated
-                                  --output-path=${CMAKE_CURRENT_BINARY_DIR} --output-filename=adapter_tests.js
-                                  ${CMAKE_CURRENT_SOURCE_DIR}/adapter.test.ts
-    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-    USES_TERMINAL
+    OUTPUT ${CMAKE_CURRENT_SOURCE_DIR}/node_modules/.package-lock.json
+    DEPENDS package.json package-lock.json
+    COMMAND npm ci
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
 )
 add_custom_target(adapter_tests
-    DEPENDS package_json ${CMAKE_CURRENT_BINARY_DIR}/adapter_tests.js
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/node_modules/.package-lock.json
 )
 
-# Tests that can must be run under vscode-test
-set(ExtensionTestsSrc
-    extension.test.ts
-)
-add_custom_command(
-    OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/extension_tests.js
-    DEPENDS ${ExtensionFiles} ${ExtensionTestsSrc} tsconfig.json
-    COMMAND ${NPM} run webpack -- --mode=${WebpackMode} --stats=minimal
-                                  --resolve-modules=${CMAKE_BINARY_DIR}/generated
-                                  --output-path=${CMAKE_CURRENT_BINARY_DIR} --output-filename=extension_tests.js
-                                  ${CMAKE_CURRENT_SOURCE_DIR}/extension.test.ts
-    WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-    USES_TERMINAL
-)
-add_custom_target(extension_tests
-    DEPENDS package_json ${CMAKE_CURRENT_BINARY_DIR}/extension_tests.js
+add_test(NAME adapter
+    COMMAND ${WithEnv} TARGET_TRIPLE=${LLVM_TRIPLE} BUILD_DIR=${CMAKE_BINARY_DIR} SOURCE_DIR=${CMAKE_SOURCE_DIR}
+            npm test -- --timeout ${TEST_TIMEOUT}
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
 )

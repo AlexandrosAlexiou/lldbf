@@ -1,4 +1,5 @@
 /.vscode/
 /build*/
 /target/
+/tests/node_modules/
 *.pyc

@@ -2,36 +2,16 @@ include(ExternalProject)
 
 add_subdirectory(scripts)
 
-if (${CMAKE_SYSTEM_NAME} STREQUAL "Windows")
-    find_file(MSDIA msdia140.dll PATHS "${CMAKE_SOURCE_DIR}" "$ENV{VSINSTALLDIR}/DIA SDK/bin/amd64" NO_DEFAULT_PATH)
-    if (NOT MSDIA) # Search again with default paths
-        find_file(MSDIA msdia140.dll)
-    endif()
-
-    if (NOT MSDIA)
-        message(FATAL_ERROR "msdia140.dll not found")
-    else()
-        execute_process(COMMAND dumpbin "/headers" "${MSDIA}" OUTPUT_VARIABLE OUTPUT)
-        if (OUTPUT MATCHES ".*machine \\(x64\\).*")
-            message ("Found MSDIA at ${MSDIA}")
-            add_copy_file(DIAFiles "${MSDIA}" ${CMAKE_CURRENT_BINARY_DIR}/msdia140.dll)
-        else()
-            message(FATAL_ERROR "Found MSDIA at ${MSDIA}, but it isn't an x64 binary.")
-        endif()
-    endif()
-endif()
-
 if (CARGO_VERBOSE)
     set(CargoFlags ${CargoFlags} -vv)
 endif()
 
 add_custom_target(adapter
-    DEPENDS codelldb_exe launcher_exe codelldb_scripts lang_support ${DIAFiles}
+    DEPENDS codelldb_exe launcher_exe codelldb_scripts lang_support
 )
 
-set(CodelldbExe codelldb${ExeSuffix})
-set(LauncherExe codelldb-launch${ExeSuffix})
-set(CargoOutDir ${CMAKE_BINARY_DIR}/target/${LLVM_TRIPLE}/${CargoBuildType})
+set(CodelldbExe codelldb)
+set(LauncherExe codelldb-launch)
 
 if (${CMAKE_SYSTEM_NAME} STREQUAL "Linux")
     set(RustcFlags
@@ -44,8 +24,6 @@ elseif (${CMAKE_SYSTEM_NAME} STREQUAL "Darwin")
         -Csplit-debuginfo=packed
         -Clink-arg=-lc++
     )
-elseif (${CMAKE_SYSTEM_NAME} STREQUAL "Windows")
-
 endif()
 
 externalproject_add(cargo_build
@@ -71,7 +49,8 @@ add_custom_target(codelldb_exe
 )
 
 add_custom_target(launcher_exe
-    COMMAND ${UpdateFile} ${CargoOutDir}/${LauncherExe} ${CMAKE_CURRENT_BINARY_DIR}/../bin
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/bin
+    COMMAND ${UpdateFile} ${CargoOutDir}/${LauncherExe} ${CMAKE_BINARY_DIR}/bin
     DEPENDS cargo_build
     USES_TERMINAL
 )

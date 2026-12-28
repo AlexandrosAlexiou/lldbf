@@ -1,18 +1,29 @@
 import * as cp from 'child_process';
-import * as adapter from 'extension/novsc/adapter';
 import * as path from 'path';
 import * as fs from 'fs';
 import * as net from 'net';
 import * as assert from 'assert';
 import { inspect } from 'util';
-import { Dict } from 'extension/novsc/commonTypes';
 import { DebugClient } from '@vscode/debugadapter-testsupport';
 import { DebugProtocol as dp } from '@vscode/debugprotocol';
 
-let extensionRoot: string = null;
+interface Dict<T> {
+    [key: string]: T;
+}
 
-export function initUtils(extensionRoot_: string) {
-    extensionRoot = extensionRoot_;
+let buildDir: string = null;
+
+export function initUtils(buildDir_: string) {
+    buildDir = buildDir_;
+}
+
+function startAdapter(port: number): cp.ChildProcess {
+    let env: Dict<string> = Object.assign({}, process.env, { RUST_LOG: 'error,codelldb=debug' });
+    for (let name of ['PYTHONHOME', 'PYTHONPATH', 'CODELLDB_STARTUP'])
+        delete env[name];
+    let settings = JSON.stringify({ summaryTimeout: 1.0 });
+    return cp.spawn(path.join(buildDir, 'adapter', 'codelldb'), ['--connect', port.toString(), '--settings', settings],
+        { env: env, stdio: ['ignore', 'pipe', 'pipe'] });
 }
 
 export function findMarker(file: string, marker: string): number {
@@ -97,26 +108,16 @@ export class DebugTestSession extends DebugClient {
             let port = parseInt(process.env.DEBUG_SERVER)
             await session.start(port);
         } else {
-            let liblldb = await adapter.findLibLLDB(path.join(extensionRoot, 'lldb'));
             session.connection = await new Promise<net.Socket>(resolve => {
                 let server = net.createServer();
                 server.on('connection', socket => {
                     server.close();
                     resolve(socket);
                 })
-                server.listen(0, '127.0.0.1', async () => {
+                server.listen(0, '127.0.0.1', () => {
                     let address = <net.AddressInfo>server.address();
 
-                    session.adapter = await adapter.start({
-                        extensionPath: extensionRoot,
-                        liblldb: liblldb,
-                        extraEnv: { RUST_LOG: 'error,codelldb=debug' },
-                        adapterSettings: { summaryTimeout: 1.0 },
-                        workDir: undefined,
-                        port: address.port,
-                        connect: true,
-                        verboseLogging: true,
-                    });
+                    session.adapter = startAdapter(address.port);
 
                     session.adapter.on('error', (err) => log(`Adapter error: ${err} `));
                     session.adapter.on('exit', (code, signal) => {

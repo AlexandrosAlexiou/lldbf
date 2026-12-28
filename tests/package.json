@@ -1,0 +1,14 @@
+{
+	"name": "lldbf-adapter-tests",
+	"private": true,
+	"scripts": {
+		"test": "mocha --require tsx --require mocha-suppress-logs --ui tdd --exit adapter.test.ts"
+	},
+	"devDependencies": {
+		"@vscode/debugadapter-testsupport": "^1.68.0",
+		"@vscode/debugprotocol": "^1.68.0",
+		"mocha": "^10.8.1",
+		"mocha-suppress-logs": "^0.3.1",
+		"tsx": "^4.20.0"
+	}
+}

@@ -1,0 +1,11 @@
+[package]
+name = "lldbf"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "A terminal UI debugger for C, C++, Objective-C, Rust and Swift: CodeLLDB with a terminal frontend"
+
+[dependencies]
+ratatui = {version = "0.30.2", default-features = false, features = ["crossterm", "layout-cache"]}
+serde_json = "1.0.157"
+signal-hook = "0.3.18"
