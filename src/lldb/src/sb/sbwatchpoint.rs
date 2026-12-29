@@ -10,6 +10,18 @@ impl SBWatchpoint {
             return self->GetID();
         })
     }
+    pub fn set_condition(&self, condition: &str) {
+        with_cstr(condition, |condition| {
+            cpp!(unsafe [self as "SBWatchpoint*", condition as "const char*"] {
+                self->SetCondition(condition);
+            });
+        });
+    }
+    pub fn set_ignore_count(&self, count: u32) {
+        cpp!(unsafe [self as "SBWatchpoint*", count as "uint32_t"] {
+            self->SetIgnoreCount(count);
+        });
+    }
 }
 
 impl IsValid for SBWatchpoint {

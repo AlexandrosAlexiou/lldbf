@@ -14,7 +14,7 @@ use crate::dap::Dap;
 use crate::highlight;
 
 mod breakpoints;
-pub use breakpoints::{Bp, BpKind, Exc};
+pub use breakpoints::{Bp, BpEdit, BpKind, Exc};
 
 pub enum Msg {
     Input(Event),
@@ -61,11 +61,26 @@ pub struct Config {
     pub pid: Option<u64>,
     /// Terminal device that receives the program's stdio.
     pub tty: Option<String>,
+    /// Where the sources are now: path prefixes in the debug info, and what to put in their place.
+    pub map: Vec<(String, String)>,
     /// Load Rust formatters and panic breakpoints.
     pub rust: bool,
     /// Number of the colour theme (see `theme::NAMES`).
     pub theme: usize,
     pub backend: Backend,
+}
+
+impl Config {
+    /// The path on this machine of a source file named in the debug info. LLDB does this for the frames of the
+    /// stack by itself, but not for the positions of functions and breakpoints.
+    fn local_path(&self, path: &str) -> String {
+        let mapped = self.map.iter().find_map(|(from, to)| {
+            let path = Path::new(path);
+            // (A path that is in its new place already may still have the old prefix.)
+            path.strip_prefix(from).ok().filter(|_| !path.starts_with(to)).map(|rest| Path::new(to).join(rest))
+        });
+        mapped.map_or(path.to_string(), |p| p.to_string_lossy().into_owned())
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -214,7 +229,7 @@ pub enum Cat {
 
 pub enum Ask {
     Console,
-    Cond(BpKind),
+    Bp(BpKind, BpEdit),
     Watch,
     Set {
         parent: i64,
@@ -487,13 +502,8 @@ impl App {
         }
     }
 
-    /// Starts a debug session with a fresh adapter. With `run` the program starts right away,
-    /// otherwise it waits in `Ready` so breakpoints can be placed first.
-    pub fn start(&mut self, run: bool) {
-        self.close_session();
-        self.session += 1;
-        self.autorun = run;
-        self.forget_process();
+    /// Puts the breakpoints into a form another LLDB can take.
+    fn make_bps_portable(&mut self) {
         // A new LLDB knows none of our breakpoints yet. What was made in the old one's console is carried
         // over as far as we can tell what it was: a function by name, a line by where it had resolved to.
         for b in &mut self.bps {
@@ -512,6 +522,16 @@ impl App {
                 true
             }
         });
+    }
+
+    /// Starts a debug session with a fresh adapter. With `run` the program starts right away,
+    /// otherwise it waits in `Ready` so breakpoints can be placed first.
+    pub fn start(&mut self, run: bool) {
+        self.close_session();
+        self.session += 1;
+        self.autorun = run;
+        self.forget_process();
+        self.make_bps_portable();
         match Dap::spawn(&self.adapter, self.tx.clone(), self.session) {
             Ok(dap) => self.dap = Some(dap),
             Err(e) => {
@@ -534,6 +554,17 @@ impl App {
 
     /// The request that starts the program, and its arguments.
     fn launch_args(&self) -> (&'static str, Value) {
+        let (cmd, mut args) = self.start_args();
+        if !self.cfg.map.is_empty() {
+            args["sourceMap"] = match self.cfg.backend {
+                Backend::CodeLldb => self.cfg.map.iter().map(|(from, to)| (from.clone(), json!(to))).collect::<serde_json::Map<_, _>>().into(),
+                Backend::LldbDap => json!(self.cfg.map),
+            };
+        }
+        (cmd, args)
+    }
+
+    fn start_args(&self) -> (&'static str, Value) {
         let env: serde_json::Map<String, Value> = self.cfg.env.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
         match (self.cfg.backend, self.cfg.pid) {
             (Backend::CodeLldb, pid) => {
@@ -795,7 +826,7 @@ impl App {
             if let Err(e) = &res {
                 app.print(Cat::Err, &format!("could not look up main: {e}\n"));
             }
-            let found = res.ok().and_then(|at| Some((at["file"].as_str()?.to_string(), at["line"].as_u64()? as usize)));
+            let found = res.ok().and_then(|at| Some((app.cfg.local_path(at["file"].as_str()?), at["line"].as_u64()? as usize)));
             if let Some((path, line)) = &found
                 && app.src.is_empty()
             {
@@ -909,7 +940,12 @@ impl App {
                 self.epoch += 1;
                 self.state = State::Running;
                 self.status = "running".into();
-                self.req_res(cmd, json!({"threadId": self.thread}), false, |app, res| {
+                let mut args = json!({"threadId": self.thread});
+                // Looking at instructions, a step is one instruction.
+                if matches!(cmd, "next" | "stepIn") && self.frames.get(self.frame).is_some_and(|f| f.sref > 0) {
+                    args["granularity"] = json!("instruction");
+                }
+                self.req_res(cmd, args, false, |app, res| {
                     // Refused: we are still where we were.
                     if let Err(e) = res {
                         app.print(Cat::Err, &format!("{e}\n"));
@@ -1292,7 +1328,7 @@ impl App {
                 }
                 self.command(text);
             }
-            Ask::Cond(kind) => self.set_cond(&kind, text),
+            Ask::Bp(kind, edit) => self.edit_bp(&kind, edit, text),
             Ask::Watch => {
                 if !text.is_empty() && !self.watches.contains(&text) {
                     self.watches.push(text);
@@ -1503,13 +1539,9 @@ impl App {
             (Tab::Source, KeyCode::Char('h') | KeyCode::Left) => self.hscroll = self.hscroll.saturating_sub(8),
             (Tab::Source, KeyCode::Char('l') | KeyCode::Right) => self.hscroll += 8,
             (Tab::Source, KeyCode::Char('b') | KeyCode::Char(' ')) => self.toggle_line(self.cursor),
-            (Tab::Source, KeyCode::Char('B')) => {
-                // The condition of what is on this line already, or of a new line breakpoint.
-                let on_line = self.bp_on_line(self.cursor).map(|i| (self.bps[i].kind.clone(), self.bps[i].cond.clone()));
-                if let Some((kind, cond)) = on_line.or_else(|| Some((self.line_bp(self.cursor)?, String::new()))) {
-                    self.ask(Ask::Cond(kind), &cond);
-                }
-            }
+            (Tab::Source, KeyCode::Char('B')) | (Tab::Breaks, KeyCode::Char('e' | 'B')) => self.ask_bp(BpEdit::Cond),
+            (Tab::Source | Tab::Breaks, KeyCode::Char('H')) => self.ask_bp(BpEdit::Hit),
+            (Tab::Source | Tab::Breaks, KeyCode::Char('L')) => self.ask_bp(BpEdit::Log),
             (Tab::Source, KeyCode::Char('u')) => match self.cursor_location() {
                 Some(loc) => self.run_to(&loc),
                 None => self.msg = "no location on this line".into(),
@@ -1564,12 +1596,6 @@ impl App {
                 let i = self.bp_list.selected().unwrap_or(0);
                 if i < self.bps.len() {
                     self.delete_bp(i);
-                }
-            }
-            (Tab::Breaks, KeyCode::Char('e')) => {
-                if let Some(b) = self.bps.get(self.bp_list.selected().unwrap_or(0)) {
-                    let (kind, cond) = (b.kind.clone(), b.cond.clone());
-                    self.ask(Ask::Cond(kind), &cond);
                 }
             }
             (Tab::Breaks, KeyCode::Enter) => {

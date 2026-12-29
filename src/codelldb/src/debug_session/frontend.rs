@@ -1,4 +1,5 @@
 use super::*;
+use crate::fsutil::lldb_quoted_string;
 use serde_json::{json, Value};
 
 impl DebugSession {
@@ -6,23 +7,26 @@ impl DebugSession {
         let find = |id| self.target.find_breakpoint_by_id(id).ok_or("No such breakpoint");
         Ok(match request {
             FrontendRequest::Breakpoints => self.target.breakpoints().map(|bp| describe_breakpoint(&bp)).collect(),
-            FrontendRequest::Main => self
-                .target
-                .find_functions("main", FunctionNameType::Auto)
-                .iter()
-                .filter_map(|context| context.function().check()?.start_address().line_entry())
-                .find(|entry| entry.line() > 0)
-                .map_or(Value::Null, |entry| json!({"file": entry.file_spec().path(), "line": entry.line()})),
-            FrontendRequest::Function { name, cond, on } => {
+            FrontendRequest::Main => self.find_main().map_or(
+                Value::Null,
+                |(_, entry)| json!({"file": entry.file_spec().path(), "line": entry.line()}),
+            ),
+            FrontendRequest::Function { name, cond, hit, on } => {
                 let program = self.target.executable();
-                let mut bp = self.target.breakpoint_create_by_name(&name, Some(program.filename()));
-                if bp.num_locations() == 0 {
+                let rust_main = if name == "main" { self.break_on_rust_main(program.filename()) } else { None };
+                let bp = rust_main.unwrap_or_else(|| {
+                    let bp = self.target.breakpoint_create_by_name(&name, Some(program.filename()));
+                    if bp.num_locations() > 0 {
+                        return bp;
+                    }
                     self.target.breakpoint_delete(bp.id());
-                    bp = self.target.breakpoint_create_by_name(&name, None);
-                }
+                    self.target.breakpoint_create_by_name(&name, None)
+                });
                 bp.set_condition(&cond);
                 bp.set_enabled(on);
-                json!(bp.id())
+                let id = bp.id();
+                self.set_first_hit(bp, hit);
+                json!(id)
             }
             FrontendRequest::Delete { ids } => ids.iter().map(|id| self.target.breakpoint_delete(*id)).collect(),
             FrontendRequest::Enable { ids, on } => {
@@ -31,12 +35,42 @@ impl DebugSession {
                 }
                 Value::Null
             }
-            FrontendRequest::Condition { id, cond } => {
-                find(id)?.set_condition(&cond);
+            FrontendRequest::Condition { id, cond, hit } => {
+                let bp = find(id)?;
+                bp.set_condition(&cond);
+                self.set_first_hit(bp, hit);
                 Value::Null
             }
             FrontendRequest::Stdin { text } => json!(self.target.process().put_stdin(text.as_bytes())),
         })
+    }
+
+    /// The `main` that has source code, and where it starts.
+    fn find_main(&self) -> Option<(SBFunction, SBLineEntry)> {
+        let contexts = self.target.find_functions("main", FunctionNameType::Auto);
+        let mut found = contexts.iter().filter_map(|context| {
+            let function = context.function().check()?;
+            let entry = function.start_address().line_entry()?;
+            Some((function, entry))
+        });
+        found.find(|(_, entry)| entry.line() > 0)
+    }
+
+    /// Breaks on the `main` of a Rust program: `myapp::main`, not the entry shim that is called just `main`.
+    fn break_on_rust_main(&self, program: &Path) -> Option<SBBreakpoint> {
+        let (function, _) = self.find_main()?;
+        let name = Some(function.display_name()).filter(|name| name.ends_with("::main"))?;
+        // Where LLDB takes the prologue to end may be in library code inlined into main's first statement.
+        // Not skipping the prologue is an option that only the command has.
+        let command = format!(
+            "breakpoint set --skip-prologue false --shlib {} --name {}",
+            lldb_quoted_string(&program.to_string_lossy()),
+            lldb_quoted_string(name)
+        );
+        let before = self.target.num_breakpoints();
+        let mut result = SBCommandReturnObject::new();
+        self.debugger.command_interpreter().handle_command(&command, &mut result, false);
+        (self.target.num_breakpoints() > before).then(|| self.target.breakpoint_at_index(before))
     }
 }
 

@@ -6,7 +6,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Clear, List, ListItem, ListState, Paragraph, Wrap};
 
-use crate::app::{App, Ask, BpKind, Cat, State, Tab, Tree};
+use crate::app::{App, Ask, BpEdit, BpKind, Cat, State, Tab, Tree};
 use crate::theme;
 
 fn fg(c: Color) -> Style {
@@ -223,7 +223,8 @@ fn source(f: &mut Frame, app: &mut App, area: Rect, focused: bool) {
         }
         let mark = match app.bp_on_line(i).map(|n| &app.bps[n]) {
             Some(b) if !b.on => Span::styled("○", dim()),
-            Some(b) if !b.cond.is_empty() => Span::styled("◆", fg(theme::red())),
+            Some(b) if !b.log.is_empty() => Span::styled("◇", fg(theme::red())),
+            Some(b) if !b.cond.is_empty() || b.from_hit > 0 => Span::styled("◆", fg(theme::red())),
             Some(_) => Span::styled("●", fg(theme::red())),
             None => Span::raw(" "),
         };
@@ -329,7 +330,7 @@ fn breaks(f: &mut Frame, app: &mut App, area: Rect, focused: bool) {
         .map(|b| {
             let place = b.place().map(|(path, line)| format!("{}:{line}", short(path, &app.cfg.cwd)));
             let (icon, text, place) = match &b.kind {
-                BpKind::Line(..) => ("●", place.unwrap_or_default(), None),
+                BpKind::Line(..) => (if b.log.is_empty() { "●" } else { "◇" }, place.unwrap_or_default(), None),
                 BpKind::Func(name) => ("ƒ", format!("{name}()"), place),
                 BpKind::Addr(addr) => ("●", format!("at {addr}"), None),
                 BpKind::Data(_, label) => ("◆", format!("write to {label}"), None),
@@ -349,6 +350,12 @@ fn breaks(f: &mut Frame, app: &mut App, area: Rect, focused: bool) {
             }
             if !b.cond.is_empty() {
                 spans.push(Span::styled(format!("  if {}", b.cond), fg(theme::preproc())));
+            }
+            if b.from_hit > 0 {
+                spans.push(Span::styled(format!("  from hit {}", b.from_hit), fg(theme::preproc())));
+            }
+            if !b.log.is_empty() {
+                spans.push(Span::styled(format!("  prints {}", b.log), fg(theme::preproc())));
             }
             if b.once {
                 spans.push(Span::styled("  once", fg(theme::warn())));
@@ -441,8 +448,14 @@ fn centered(area: Rect, width: u16, height: u16) -> Rect {
 fn popup(f: &mut Frame, app: &App, area: Rect) {
     let Some(p) = &app.prompt else { return };
     let title = match &p.ask {
-        Ask::Cond(BpKind::Line(path, line)) => format!("Break at {}:{line} only if (empty: always)", file_name(path)),
-        Ask::Cond(_) => "Break only if (empty: always)".to_string(),
+        Ask::Bp(kind, edit) => {
+            let place = if let BpKind::Line(path, line) = kind { format!(" at {}:{line}", file_name(path)) } else { String::new() };
+            match edit {
+                BpEdit::Cond => format!("Break{place} only if (empty: always)"),
+                BpEdit::Hit => format!("Break{place} from this hit on, 5 = skip 4 (empty: always)"),
+                BpEdit::Log => format!("Print{place} instead of stopping: x is {{x}} (empty: stop)"),
+            }
+        }
         Ask::Watch => "Watch expression".to_string(),
         Ask::Set { name, .. } => format!("New value for {name}"),
         Ask::Open => "Open: path, path:line or line".to_string(),
@@ -479,8 +492,10 @@ const HELP: &[(&str, &str)] = &[
     ("", "Breakpoints"),
     ("b  F9", "toggle on cursor line (or click gutter)"),
     ("B", "conditional breakpoint on cursor line"),
+    ("H", "break on cursor line from the Nth hit on"),
+    ("L", "print on cursor line, without stopping"),
     ("F", "break on a function"),
-    ("Space d e", "in the list: on/off, delete, condition"),
+    ("Space d B H L", "in the list: on/off, delete, edit"),
     ("W", "on a variable: break when it is written"),
     ("", "Data"),
     ("Enter h l", "open / close a variable"),
@@ -519,7 +534,7 @@ fn help(f: &mut Frame, area: Rect) {
             .iter()
             .map(|(key, what)| match *key {
                 "" => Line::styled(format!(" {what}"), bold(theme::accent())),
-                _ => Line::from(vec![Span::styled(format!("   {key:<11}"), fg(theme::warn())), Span::raw(*what)]),
+                _ => Line::from(vec![Span::styled(format!("   {key:<13}"), fg(theme::warn())), Span::raw(*what)]),
             })
             .collect();
         let x = inner.x + n as u16 * 56;
@@ -698,6 +713,7 @@ mod tests {
         a.bps = vec![
             Bp { cond: "i > 3".into(), hits: 2, verified: true, ..Bp::new(BpKind::Line("/work/src/a.c".into(), 12)) },
             Bp { on: false, verified: true, ..Bp::new(BpKind::Line("/other/b.c".into(), 7)) },
+            Bp { log: "x={x}".into(), from_hit: 5, verified: true, ..Bp::new(BpKind::Line("/other/b.c".into(), 8)) },
             Bp { loc: Some(("/work/src/a.c".into(), 30)), verified: true, ..Bp::new(BpKind::Func("parse".into())) },
             Bp::new(BpKind::Func("later".into())),
             Bp { verified: true, ..Bp::new(BpKind::Addr("0x1000".into())) },
@@ -709,13 +725,14 @@ mod tests {
         a.excs =
             vec![Exc { filter: "a".into(), label: "C++: on throw".into(), on: true }, Exc { filter: "b".into(), label: "C++: on catch".into(), on: false }];
         (a.tabs[2], a.focus, a.zoom) = (Tab::Breaks, 2, true);
-        let screen = render(&mut a, 100, 16);
-        let rows: Vec<&str> = screen.lines().skip(2).take(11).map(|l| l.trim_matches(['│', ' '])).collect();
+        let screen = render(&mut a, 100, 17);
+        let rows: Vec<&str> = screen.lines().skip(2).take(12).map(|l| l.trim_matches(['│', ' '])).collect();
         assert_eq!(
             rows,
             [
                 "● src/a.c:12  if i > 3  hit 2x",
                 "● /other/b.c:7",
+                "◇ /other/b.c:8  from hit 5  prints x={x}",
                 "ƒ parse()  src/a.c:30",
                 "ƒ later()  (not resolved yet)",
                 "● at 0x1000",

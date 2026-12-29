@@ -6,7 +6,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use super::App;
+use super::{App, Ask, Tab};
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum BpKind {
@@ -29,9 +29,21 @@ impl BpKind {
     }
 }
 
+/// What can be edited about a breakpoint.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum BpEdit {
+    Cond,
+    Hit,
+    Log,
+}
+
 pub struct Bp {
     pub kind: BpKind,
     pub cond: String,
+    /// The first hit to stop at; 0 stops at every one.
+    pub from_hit: u32,
+    /// Printed instead of stopping, if not empty; `{expr}` in it is replaced with the value. Lines only.
+    pub log: String,
     pub on: bool,
     /// LLDB found a place for it.
     pub verified: bool,
@@ -46,7 +58,7 @@ pub struct Bp {
 
 impl Bp {
     pub fn new(kind: BpKind) -> Bp {
-        Bp { kind, cond: String::new(), on: true, verified: false, id: 0, hits: 0, once: false, loc: None }
+        Bp { kind, cond: String::new(), from_hit: 0, log: String::new(), on: true, verified: false, id: 0, hits: 0, once: false, loc: None }
     }
 
     /// The source line it sits on: where the gutter shows it.
@@ -142,7 +154,7 @@ impl App {
                 }
                 None => continue,
             };
-            let loc = e["file"].as_str().zip(e["line"].as_u64()).filter(|l| l.1 > 0).map(|(file, line)| (file.to_string(), line as usize));
+            let loc = e["file"].as_str().zip(e["line"].as_u64()).filter(|l| l.1 > 0).map(|(file, line)| (self.cfg.local_path(file), line as usize));
             let b = &mut self.bps[i];
             b.on = e["on"] == true;
             b.once = e["once"] == true;
@@ -207,13 +219,22 @@ impl App {
         let list: Vec<Value> = set
             .iter()
             .map(|b| {
-                let cond = if b.cond.is_empty() { Value::Null } else { json!(b.cond) };
-                match &b.kind {
-                    BpKind::Line(_, line) => json!({"line": line, "condition": cond}),
-                    BpKind::Addr(addr) => json!({"instructionReference": addr, "condition": cond}),
-                    BpKind::Data(id, _) => json!({"dataId": id, "accessType": "write", "condition": cond}),
+                let mut request = match &b.kind {
+                    BpKind::Line(_, line) => json!({"line": line}),
+                    BpKind::Addr(addr) => json!({"instructionReference": addr}),
+                    BpKind::Data(id, _) => json!({"dataId": id, "accessType": "write"}),
                     BpKind::Func(_) | BpKind::Lldb(_) => Value::Null,
+                };
+                if !b.cond.is_empty() {
+                    request["condition"] = json!(b.cond);
                 }
+                if b.from_hit > 0 {
+                    request["hitCondition"] = json!(b.from_hit.to_string());
+                }
+                if !b.log.is_empty() {
+                    request["logMessage"] = json!(b.log);
+                }
+                request
             })
             .collect();
         let (cmd, args) = match of {
@@ -266,7 +287,7 @@ impl App {
         let Some(b) = self.bps.iter().find(|b| b.kind == kind).filter(|_| self.live) else { return };
         // A plain name such as `add` also exists in system libraries, and stopping there is never what was meant.
         // So the helper takes the program's own function if it has one, and only otherwise wherever the name turns up.
-        let operation = json!({"op": "function", "name": name, "cond": b.cond, "on": b.on});
+        let operation = json!({"op": "function", "name": name, "cond": b.cond, "hit": b.from_hit, "on": b.on});
         self.change(operation, move |app, res| {
             let id = res.ok().and_then(|id| id.as_i64()).unwrap_or(0);
             match app.bps.iter_mut().find(|b| b.kind == kind) {
@@ -323,17 +344,46 @@ impl App {
         }
     }
 
-    /// Sets the condition of breakpoint `kind`, creating a line breakpoint that does not exist yet.
-    pub(super) fn set_cond(&mut self, kind: &BpKind, cond: String) {
+    /// Asks for a new condition, hit or message of the breakpoint selected in the list or on the cursor line;
+    /// on a line without one, for those of a new breakpoint.
+    pub(super) fn ask_bp(&mut self, edit: BpEdit) {
+        let in_list = self.tab() == Tab::Breaks;
+        let at = if in_list { self.bp_list.selected().or(Some(0)) } else { self.bp_on_line(self.cursor) };
+        let new = self.line_bp(self.cursor).filter(|_| !in_list).map(Bp::new);
+        let Some(b) = at.and_then(|i| self.bps.get(i)).or(new.as_ref()) else { return };
+        if edit == BpEdit::Log && !matches!(b.kind, BpKind::Line(..)) {
+            self.msg = "only a breakpoint on a source line can print a message".into();
+            return;
+        }
+        let current = match edit {
+            BpEdit::Cond => b.cond.clone(),
+            BpEdit::Hit if b.from_hit == 0 => String::new(),
+            BpEdit::Hit => b.from_hit.to_string(),
+            BpEdit::Log => b.log.clone(),
+        };
+        self.ask(Ask::Bp(b.kind.clone(), edit), &current);
+    }
+
+    /// Changes breakpoint `kind`, creating a line breakpoint that does not exist yet.
+    pub(super) fn edit_bp(&mut self, kind: &BpKind, edit: BpEdit, text: String) {
+        let hit = if text.trim().is_empty() { Ok(0) } else { text.trim().parse() };
+        if edit == BpEdit::Hit && hit.is_err() {
+            self.msg = format!("not a number of hits: {text}");
+            return;
+        }
         if !self.bps.iter().any(|b| b.kind == *kind) {
             self.bps.push(Bp::new(kind.clone()));
         }
         let Some(b) = self.bps.iter_mut().find(|b| b.kind == *kind) else { return };
-        b.cond = cond;
+        match edit {
+            BpEdit::Cond => b.cond = text,
+            BpEdit::Hit => b.from_hit = hit.unwrap_or(0),
+            BpEdit::Log => b.log = text,
+        }
         if !kind.lldb_owned() {
             self.sync(kind);
         } else if b.id != 0 && self.live {
-            let operation = json!({"op": "condition", "id": b.id, "cond": b.cond});
+            let operation = json!({"op": "condition", "id": b.id, "cond": b.cond, "hit": b.from_hit});
             self.change(operation, |_, _| {});
         }
     }

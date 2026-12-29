@@ -46,8 +46,8 @@ def _function(target, args):
     if not b.GetNumLocations():
         target.BreakpointDelete(b.GetID())
         b = target.BreakpointCreateByName(args["name"])
-    b.SetCondition(args["cond"])
     b.SetEnabled(args["on"])
+    _condition(target, dict(args, id=b.GetID()))
     return b.GetID()
 
 
@@ -61,7 +61,9 @@ def _enable(target, args):
 
 
 def _condition(target, args):
-    target.FindBreakpointByID(args["id"]).SetCondition(args["cond"])
+    b = target.FindBreakpointByID(args["id"])
+    b.SetCondition(args["cond"])
+    b.SetIgnoreCount(max(0, args["hit"] - 1 - b.GetHitCount()))
 
 
 def _stdin(target, args):

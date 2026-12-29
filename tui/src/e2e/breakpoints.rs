@@ -1,9 +1,11 @@
 //! Every way a breakpoint can be made, changed and lost.
 
+use std::fs;
+
 use ratatui::crossterm::event::KeyCode;
 
 use super::{Program, Session};
-use crate::app::{BpKind, State, Tab};
+use crate::app::{App, Backend, BpKind, Config, State, Tab};
 
 /// `add` is at lines 3-6, `helper` at 8-10, the loop at 14-18. Line 16 is blank on purpose.
 const BP_C: &str = r#"#include <stdio.h>
@@ -415,4 +417,111 @@ fn breakpoints_set_while_the_program_runs() {
     s.keys("Iagain\n");
     s.wait("the second greeting", |a| a.console.iter().any(|(_, l)| l.contains("hello again")));
     assert_eq!(s.app.state, State::Running);
+}
+
+/// Stopping only from the Nth hit on, and printing instead of stopping.
+pub fn hits_and_messages(backend: Backend) {
+    let mut s = Session::with(backend, "bp.c", BP_C, &[]);
+    s.keys("e15\nH3\n");
+    s.wait("the breakpoint", |a| a.bps.len() == 1 && a.bps[0].id != 0);
+    s.keys("e9\nLx is {x}!\n");
+    s.wait("the message", |a| a.bps.len() == 2 && a.bps[1].id != 0);
+    let printed = |s: &Session| s.app.console.iter().filter(|(_, l)| l.contains("x is ")).map(|(_, l)| l.trim().to_string()).collect::<Vec<_>>();
+
+    s.key(KeyCode::Char('c'));
+    s.stops_at(15);
+    assert_eq!(s.var("i"), Some("2"));
+    assert_eq!(printed(&s), ["x is 0!", "x is 1!"]);
+    s.key(KeyCode::Char('6'));
+    let screen = s.screen();
+    assert!(screen.contains("● bp.c:15  from hit 3  hit 3x") && screen.contains("◇ bp.c:9  prints x is {x}!") && screen.contains("◆  15 ▶"), "{screen}");
+
+    // A later change to the breakpoints of the file does not start the count over.
+    s.keys("1e20\nb");
+    s.wait("the third breakpoint", |a| a.bps.len() == 3 && a.bps[2].id != 0);
+    s.key(KeyCode::Char('c'));
+    s.stops_at(15);
+    assert_eq!(s.var("i"), Some("3"));
+
+    // Running again does.
+    s.key(KeyCode::Char('R'));
+    s.wait("the second run", |a| a.state == State::Stopped && a.vars.rows.iter().any(|v| v.name == "i" && v.value == "2"));
+    assert_eq!((s.shown_line(), printed(&s).len()), (15, 5));
+
+    // The same for a function, in every run; other kinds of breakpoint print nothing.
+    s.keys("6gdgdgd");
+    s.wait("the breakpoints to go", |a| a.bps.is_empty());
+    s.keys("Fadd\n");
+    s.wait("the function breakpoint", |a| a.bps.len() == 1 && a.bps[0].id != 0 && a.bps[0].loc.is_some());
+    s.keys("L");
+    assert!(s.app.prompt.is_none() && s.app.msg.starts_with("only a breakpoint on a source line"));
+    s.keys("H2\n");
+    s.wait("the change to be made", |a| a.bps[0].from_hit == 2);
+    for _ in 0..2 {
+        s.key(KeyCode::Char('R'));
+        s.wait("the second call of add", |a| a.state == State::Stopped && a.vars.rows.iter().any(|v| v.name == "b" && v.value == "1"));
+        assert_eq!((s.shown_line(), s.app.bps[0].from_hit), (4, 2));
+    }
+    // Back to every hit.
+    s.keys("H");
+    s.ctrl('u');
+    s.keys("\n");
+    s.wait("the change to be made", |a| a.bps[0].from_hit == 0);
+    s.key(KeyCode::Char('R'));
+    s.wait("the first call of add", |a| a.state == State::Stopped && a.vars.rows.iter().any(|v| v.name == "b" && v.value == "0"));
+
+    // Data: from the second pass on, `total` goes 1, 2, 4, 8, 11, 22. (In the first it is written, but stays 0.)
+    s.key(KeyCode::Char('c'));
+    s.wait("the second call of add", |a| a.state == State::Stopped && a.vars.rows.iter().any(|v| v.name == "b" && v.value == "1"));
+    s.keys("6gd");
+    s.wait("the function breakpoint to go", |a| a.bps.is_empty());
+    s.key(KeyCode::Char('o'));
+    s.wait("the return to main", |a| a.state == State::Stopped && a.frames.first().is_some_and(|f| f.name == "main"));
+    s.select_var("total");
+    s.keys("W");
+    s.wait("the data breakpoint", |a| a.bps.len() == 1 && a.bps[0].verified);
+    s.keys("H2\nc");
+    let total = |a: &App, value: &str| a.state == State::Stopped && a.vars.rows.iter().any(|v| v.name == "total" && v.value == value);
+    s.wait("the second change", |a| a.state == State::Stopped);
+    assert!(total(&s.app, "2"), "total = {:?}", s.var("total"));
+    s.keys("Btotal == 11\nH");
+    s.ctrl('u');
+    s.keys("\nc");
+    s.wait("the change to 11", |a| a.state == State::Stopped);
+    assert!(total(&s.app, "11"), "total = {:?}", s.var("total"));
+}
+
+#[test]
+fn breakpoints_with_hits_and_messages() {
+    hits_and_messages(Backend::CodeLldb);
+}
+
+/// Sources that are not where they were when the program was built.
+pub fn moved_sources(backend: Backend) {
+    let program = Program::build("bp.c", BP_C);
+    let old = program.dir.to_string_lossy().into_owned();
+    let new = format!("{old}/moved");
+    fs::create_dir(&new).unwrap();
+    fs::rename(&program.src, format!("{new}/bp.c")).unwrap();
+    let args = ["--map".to_string(), format!("{old}={new}"), "-b".into(), format!("{new}/bp.c:15"), "-b".into(), "helper".into(), program.exe.clone()];
+    let (cfg, bps) = crate::parse(args.into_iter()).unwrap().unwrap();
+    let src = format!("{new}/bp.c");
+
+    let mut s = Session::start(program, Config { backend, ..cfg }, bps);
+    s.wait("main", |a| a.state == State::Ready && !a.src.is_empty() && a.bps.iter().all(|b| b.id != 0 && b.verified));
+    assert!(s.app.src == src && s.screen().contains("int main(void) {"), "{}", s.screen());
+    // Breakpoints are found by their new path, and shown at it.
+    assert_eq!(s.app.bps.iter().map(|b| b.place()).collect::<Vec<_>>(), [Some((src.as_str(), 15)), Some((src.as_str(), 9))]);
+    s.key(KeyCode::Char('c'));
+    s.stops_at(15);
+    assert_eq!(s.app.src, src);
+    assert!(s.screen().contains("●  15 ▶"), "{}", s.screen());
+    s.key(KeyCode::Char('c'));
+    s.stops_at(9);
+    assert_eq!(s.app.src, src);
+}
+
+#[test]
+fn finds_moved_sources() {
+    moved_sources(Backend::CodeLldb);
 }

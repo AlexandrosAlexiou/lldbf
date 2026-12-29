@@ -32,6 +32,7 @@ lldbf -b main.rs:42 -b parse ./app   # with breakpoints: file:line or function n
 lldbf --pid 12345                    # attach to a running process (detaches on quit)
 lldbf -t /dev/ttys004 ./app          # give the program its own terminal (run `tty` there)
 lldbf -C /srv -e PORT=8080 ./server  # working directory and environment
+lldbf -m /build/app=. ./app           # built elsewhere: where its sources were, and where they are
 lldbf --theme carbonfox ./app        # colours: tokyonight (default) or carbonfox
 ```
 
@@ -53,6 +54,7 @@ A full-screen or very interactive program is better off with its own terminal (`
 | `u`, `J` | run to the cursor line; move execution to the cursor line |
 | `R` | restart |
 | `b` `F9`, `B`, `F` | toggle breakpoint on the cursor line; with a condition; on a function |
+| `H`, `L` | break on the cursor line only from the Nth hit on; print a message there instead of stopping |
 | `W` | on a variable: break when it is written |
 | `Enter` `h` `l` | open / close a variable |
 | `w`, `=`, `m` | add a watch expression; change a value; show a variable's memory |
@@ -109,6 +111,12 @@ under lldb-dap:
   `add` and not in the system library that happens to have one too. Only when the program has no
   such function is it looked up everywhere (`F malloc`, `F write`). Qualified names work
   (`Shape::area`, `mycrate::parse`).
+  In a Rust program `F main` is your `main`, not the C function that calls it.
+- **From the Nth hit on** (`H`): `5` passes the first four hits by. For every kind of breakpoint.
+  On data, writing the same value again counts as a hit too, though it does not stop the program.
+- **Messages** (`L`, source lines only): print something each time instead of stopping. `{...}` is
+  replaced with the value of an expression: `total is {total}`. The output is in the Console tab.
+- **Editing**: `B`, `H` and `L` also work in the Breakpoints tab, on the selected breakpoint.
 - **Instructions**: `b` on a line of the disassembly view (`D`).
 - **Data** (`W` on a variable): stop when it is written.
 - **Exceptions**: C++ throw and catch, and Rust panics, are switches at the bottom of the
@@ -160,4 +168,5 @@ VS Code does not apply here.
 
 ## License
 
-[MIT](LICENSE). CodeLLDB is copyright (c) 2016 Vadim Chugunov.
+[MIT](LICENSE). CodeLLDB is copyright (c) 2016 Vadim Chugunov. An installation also contains LLDB and
+Python, under [their own licenses](lldb/licenses/).

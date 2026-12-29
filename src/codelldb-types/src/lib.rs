@@ -173,14 +173,19 @@ pub enum FrontendRequest {
     /// Source location of `main`; null without debug info.
     Main,
     /// Break on a function: the program's own if it has one of that name, otherwise whichever library's.
-    /// The condition is a native LLDB expression.  Returns the breakpoint id.
-    Function { name: String, cond: String, on: bool },
+    /// The condition is a native LLDB expression; `hit` is the first hit to stop at.  Returns the breakpoint id.
+    Function {
+        name: String,
+        cond: String,
+        hit: u32,
+        on: bool,
+    },
     /// Delete breakpoints.
     Delete { ids: Vec<u32> },
     /// Enable or disable breakpoints.
     Enable { ids: Vec<u32>, on: bool },
-    /// Set the native condition of a breakpoint; empty removes it.
-    Condition { id: u32, cond: String },
+    /// Set the native condition of a breakpoint (empty removes it), and the first hit to stop at.
+    Condition { id: u32, cond: String, hit: u32 },
     /// Write to the debuggee's stdin.
     Stdin { text: String },
 }

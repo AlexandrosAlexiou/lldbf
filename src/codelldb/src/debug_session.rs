@@ -12,7 +12,7 @@ use crate::prelude::*;
 use crate::cancellation;
 use crate::dap_session::DAPSession;
 use crate::disassembly;
-use crate::expressions;
+use crate::expressions::{self, HitCondition};
 use crate::fsutil::normalize_path;
 use crate::handles::HandleTree;
 use crate::must_initialize::{Initialized, MustInitialize, NotInitialized};
@@ -1172,12 +1172,23 @@ impl DebugSession {
                 Some(DataBreakpointAccessType::ReadWrite) => (true, true, "read and write"),
             };
             let res = match self.target.watch_address(addr, size, read, write) {
-                Ok(wp) => Breakpoint {
-                    verified: true,
-                    id: Some(DebugSession::wpid_to_bpid(wp.id())),
-                    message: Some(format!("Break on {}", when)),
-                    ..Default::default()
-                },
+                Ok(watchpoint) => {
+                    // Evaluated by LLDB itself, so this is a native expression.
+                    if let Some(condition) = &wp.condition {
+                        watchpoint.set_condition(condition);
+                    }
+                    match wp.hit_condition.as_deref().map(expressions::parse_hit_condition) {
+                        None => {}
+                        Some(Ok(HitCondition::GE(n))) => watchpoint.set_ignore_count(n.saturating_sub(1)),
+                        Some(_) => self.console_error("The hit condition of a data breakpoint can only be a number"),
+                    }
+                    Breakpoint {
+                        verified: true,
+                        id: Some(DebugSession::wpid_to_bpid(watchpoint.id())),
+                        message: Some(format!("Break on {}", when)),
+                        ..Default::default()
+                    }
+                }
                 Err(err) => Breakpoint {
                     verified: false,
                     message: Some(err.to_string()),

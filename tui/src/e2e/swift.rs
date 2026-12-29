@@ -5,6 +5,7 @@ use std::process::Command;
 use ratatui::crossterm::event::KeyCode;
 
 use super::Session;
+use super::breakpoints::{hits_and_messages, moved_sources};
 use super::sessions::{DEMO_C, attach_and_detach};
 use crate::adapter;
 use crate::app::{Backend, BpKind, State, Tab};
@@ -139,6 +140,11 @@ fn debugs_a_swift_program() {
     // The arrow is on the instruction the program is at.
     let pc = s.app.lines()[s.shown_line() - 1].to_string();
     assert!(pc.starts_with("0x") && s.screen().contains(&format!("▶ {}", &pc[..20])), "{pc}");
+    // And a step is one instruction, not a source line.
+    let line = s.shown_line();
+    s.key(KeyCode::Char('n'));
+    s.wait("the next instruction", |a| a.state == State::Stopped && a.src.starts_with("asm:") && a.frames[a.frame].line != line);
+    assert_eq!(s.shown_line(), line + 1);
     s.key(KeyCode::Char('D'));
     s.wait("source again", |a| a.src == a.cfg.cwd.clone() + "/main.swift");
 
@@ -241,5 +247,19 @@ fn debugs_a_c_program_with_lldb_dap() {
 fn attaches_with_lldb_dap() {
     if available(false) {
         attach_and_detach(Backend::LldbDap);
+    }
+}
+
+#[test]
+fn breakpoints_with_hits_and_messages_with_lldb_dap() {
+    if available(false) {
+        hits_and_messages(Backend::LldbDap);
+    }
+}
+
+#[test]
+fn finds_moved_sources_with_lldb_dap() {
+    if available(false) {
+        moved_sources(Backend::LldbDap);
     }
 }

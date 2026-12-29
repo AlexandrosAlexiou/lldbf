@@ -27,6 +27,10 @@ Useful targets:
 - `debuggee`: CodeLLDB's sample programs, for trying things out.
 - `check`: build everything and run all tests.
 
+# Release
+Set the version in `tui/Cargo.toml` and `CHANGELOG.md`, then push a tag `v<version>`: CI builds the packages and drafts a
+GitHub release with them.
+
 # Test
 ```bash
 cmake --build build --target check

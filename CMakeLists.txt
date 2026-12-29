@@ -103,6 +103,7 @@ install(DIRECTORY ${CMAKE_BINARY_DIR}/adapter/scripts DESTINATION lib/lldbf/adap
 install(DIRECTORY ${CMAKE_BINARY_DIR}/lang_support DESTINATION lib/lldbf FILES_MATCHING PATTERN "*.py" PATTERN CMakeFiles EXCLUDE)
 install(DIRECTORY ${CMAKE_BINARY_DIR}/lldb/bin ${CMAKE_BINARY_DIR}/lldb/lib DESTINATION lib/lldbf/lldb USE_SOURCE_PERMISSIONS)
 install(FILES LICENSE DESTINATION lib/lldbf)
+install(DIRECTORY lldb/licenses DESTINATION lib/lldbf/lldb)
 install(CODE "
     file(MAKE_DIRECTORY \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/bin\")
     file(CREATE_LINK ../lib/lldbf/bin/lldbf \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/bin/lldbf\" SYMBOLIC)

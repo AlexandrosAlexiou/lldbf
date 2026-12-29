@@ -249,6 +249,57 @@ fn debugs_a_rust_program() {
     assert!(!s.log().contains("no plugin for the language") && !s.log().contains("settings set"), "{}", s.log());
 }
 
+const CELLS_RS: &str = r#"use std::cell::RefCell;
+
+struct Inner { id: i32, tags: RefCell<Vec<i32>> }
+
+fn main() {
+    let free = RefCell::new(10);
+    let read = RefCell::new(11);
+    let (first, _second) = (read.borrow(), read.borrow());
+    let written = RefCell::new(Inner { id: 7, tags: RefCell::new(vec![1, 2, 3]) });
+    let writer = written.borrow_mut();
+    println!("{} {} {}", free.borrow(), first, writer.id + writer.tags.borrow().len() as i32);
+}
+"#;
+
+#[test]
+fn shows_what_is_in_a_rust_refcell() {
+    let mut s = Session::new("cells.rs", CELLS_RS, &[]);
+    s.keys("e11\nbc");
+    s.stops_at(11);
+    let shown = |s: &Session, name: &str| s.var(name).unwrap_or("missing").to_string();
+    assert_eq!(["free", "read", "first", "written", "writer"].map(|n| shown(&s, n)), ["borrow=0", "borrow=2", "borrow=2", "borrow_mut=1", "borrow_mut=1"]);
+    for (name, value) in [("free", "10"), ("first", "11")] {
+        s.select_var(name);
+        s.key(KeyCode::Enter);
+        s.wait("its content", |a| a.vars.rows.iter().any(|v| v.name == "value"));
+        assert_eq!(shown(&s, "value"), value, "in {name}");
+        s.key(KeyCode::Enter);
+    }
+    // A cell within a cell.
+    s.key(KeyCode::Char('w'));
+    s.ctrl('u');
+    s.keys("writer.value.tags\n");
+    s.wait("the inner cell", |a| a.watch.rows.first().is_some_and(|w| !w.value.is_empty()));
+    assert_eq!(s.app.watch.rows[0].value, "borrow=0");
+}
+
+#[test]
+fn breaks_on_main_of_a_rust_program() {
+    let mut s = Session::new("demo.rs", DEMO_RS, &[]);
+    s.keys("Fmain\n");
+    s.wait("the breakpoint", |a| a.bps.len() == 1 && a.bps[0].id != 0 && a.bps[0].loc.is_some());
+    // The program's own main, not the C function of that name that calls it.
+    s.key(KeyCode::Char('c'));
+    s.wait("the stop in main", |a| a.state == State::Stopped);
+    assert_eq!((s.app.bps[0].kind.clone(), s.app.frame, s.shown_line()), (BpKind::Func("main".into()), 0, 6));
+    assert_eq!((s.app.bps[0].place().unwrap().1, s.app.bps[0].hits), (6, 1));
+    assert!(s.app.src.ends_with("demo.rs"));
+    s.key(KeyCode::Char('c'));
+    s.wait("the exit", |a| a.state == State::Exited);
+}
+
 #[test]
 fn debugs_a_threaded_cpp_program() {
     let mut s = Session::new("threads.cpp", THREADS_CPP, &[]);

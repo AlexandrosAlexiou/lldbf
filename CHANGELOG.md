@@ -6,10 +6,17 @@ Forked from CodeLLDB 1.12.3.
 
 ### New
 - `lldbf`, a terminal frontend, in `tui/`.
+- Breakpoints that stop only from the Nth hit on, and ones that print a message instead of stopping.
+- `--map OLD=NEW` for programs whose sources have moved since they were built.
 - `_frontend` adapter request: lists, creates, switches and deletes LLDB's breakpoints, locates `main`, writes to the debuggee's stdin.
 
 ### Changed
 - CMake picks the toolchain for the host and downloads the matching LLDB package by itself.
+
+### Fixed
+- A breakpoint's hit count no longer starts over when another breakpoint in the same file changes, and does when the program is run again.
+- Conditions and hit conditions on data breakpoints, which used to be ignored.
+- The content and borrow count of `RefCell`, `Ref` and `RefMut` with Rust 1.98 and later.
 
 ### Removed
 - The VS Code extension and its packaging, the TypeScript tests, and the Windows build.

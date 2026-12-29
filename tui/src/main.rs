@@ -27,6 +27,8 @@ languages can be stepped through, but their variables are not shown.
 Options:
   -p, --pid <pid>       attach to a running process
   -b, --break <where>   breakpoint at file:line or on a function (repeatable)
+  -m, --map <old=new>   the sources were at <old> when the program was built, and are
+                        at <new> now (repeatable)
   -C, --cwd <dir>       working directory of the program
   -e, --env <KEY=VAL>   environment variable for the program (repeatable)
   -t, --tty <device>    give the program this terminal for its input and output
@@ -84,6 +86,12 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<(Config, Vec<B
                 let pair = value()?;
                 let (k, v) = pair.split_once('=').ok_or("--env needs KEY=VALUE")?;
                 cfg.env.push((k.to_string(), v.to_string()));
+            }
+            "-m" | "--map" => {
+                let pair = value()?;
+                let (from, to) = pair.split_once('=').filter(|(from, _)| !from.is_empty()).ok_or("--map needs OLD=NEW")?;
+                let to = fs::canonicalize(to).map_err(|e| format!("{to}: {e}"))?;
+                cfg.map.push((from.to_string(), to.to_string_lossy().into_owned()));
             }
             "-b" | "--break" => {
                 let spec = value()?;
@@ -287,6 +295,8 @@ mod tests {
         assert_eq!(error(&["-C"]), "-C needs a value");
         assert_eq!(error(&["--pid", "abc"]), "--pid needs a process id");
         assert_eq!(error(&["-p", "1", "prog"]), "give either a program or --pid, not both");
+        assert_eq!(error(&["-m", "/src", "prog"]), "--map needs OLD=NEW");
+        assert!(error(&["-m", "/src=/no/such/dir", "prog"]).starts_with("/no/such/dir: "));
         assert_eq!(error(&["-e", "NOVALUE", "prog"]), "--env needs KEY=VALUE");
         assert!(parsed(&["-h"]).unwrap().is_none() && parsed(&["-b", "x", "--help"]).unwrap().is_none());
     }

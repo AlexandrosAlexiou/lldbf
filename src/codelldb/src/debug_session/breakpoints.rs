@@ -119,13 +119,14 @@ impl DebugSession {
                 }
             };
 
-            let bp_info = self.make_bp_info(
+            let mut bp_info = self.make_bp_info(
                 bp,
                 BreakpointKind::Source,
                 req.condition.as_deref(),
                 req.log_message.as_deref(),
                 req.hit_condition.as_deref(),
             );
+            bp_info.hit_count = breakpoint_infos.get(&bp_info.id).map_or(0, |old| old.hit_count);
             self.init_bp_actions(&bp_info);
             let mut breakpoint = self.make_bp_response(&bp_info, false);
             // If the breakpoint can't be resolved, try BreakpointMode::File mode and report findings.
@@ -289,13 +290,14 @@ impl DebugSession {
                 None => self.target.breakpoint_create_by_load_address(address),
             };
 
-            let bp_info = self.make_bp_info(
+            let mut bp_info = self.make_bp_info(
                 bp,
                 BreakpointKind::Instruction,
                 req.condition.as_deref(),
                 None,
                 req.hit_condition.as_deref(),
             );
+            bp_info.hit_count = breakpoint_infos.get(&bp_info.id).map_or(0, |old| old.hit_count);
             self.init_bp_actions(&bp_info);
 
             result.push(self.make_bp_response(&bp_info, false));
@@ -488,6 +490,28 @@ impl DebugSession {
             }),
             hit_count: 0,
             exclusions: Vec::new(),
+        }
+    }
+
+    // Makes a breakpoint that is not part of any set requested by the client stop from the given hit on.
+    pub(super) fn set_first_hit(&self, bp: SBBreakpoint, hit: u32) {
+        let mut breakpoints = self.breakpoints.borrow_mut();
+        let old = breakpoints.breakpoint_infos.get(&bp.id());
+        // Our callback would replace commands attached in the console, so it is installed only when needed.
+        if hit == 0 && old.map_or(true, |old| old.hit_condition.is_none()) {
+            return;
+        }
+        let hit_count = old.map_or(0, |old| old.hit_count);
+        let mut bp_info = self.make_bp_info(bp, BreakpointKind::Function, None, None, Some(&hit.to_string()));
+        bp_info.hit_count = hit_count;
+        self.init_bp_actions(&bp_info);
+        breakpoints.breakpoint_infos.insert(bp_info.id, bp_info);
+    }
+
+    // The program is about to run again: hits are counted from the start.
+    pub(super) fn reset_hit_counts(&mut self) {
+        for bp_info in self.breakpoints.get_mut().breakpoint_infos.values_mut() {
+            bp_info.hit_count = 0;
         }
     }
 

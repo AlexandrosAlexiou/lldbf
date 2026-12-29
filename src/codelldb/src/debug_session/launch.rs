@@ -330,6 +330,7 @@ impl super::DebugSession {
         self.debug_event_listener.cork();
         self.terminate_debuggee(None)?;
         self.debug_event_listener.uncork();
+        self.reset_hit_counts();
 
         match args.arguments {
             Either::First(args) => {
