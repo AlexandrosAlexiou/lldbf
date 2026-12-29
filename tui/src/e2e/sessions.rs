@@ -311,13 +311,21 @@ fn debugs_a_threaded_cpp_program() {
     assert_eq!(s.app.threads[s.app.thread_list.selected().unwrap()].0, worker);
     assert_eq!((s.app.frames[0].name.contains("work"), s.var("id")), (true, Some("7")));
 
-    // The other thread is main, waiting in join; its stack and variables replace the worker's.
+    // The other thread is main; its stack and variables replace the worker's.
     let main_row = s.app.threads.iter().position(|t| t.0 != worker).unwrap();
     s.key(KeyCode::Char('5'));
     s.app.thread_list.select(Some(if main_row == 0 { 1 } else { main_row - 1 }));
     s.key(KeyCode::Char(if main_row == 0 { 'k' } else { 'j' }));
-    s.wait("main's stack", |a| a.thread != worker && a.frames.get(a.frame).is_some_and(|f| f.name == "main"));
-    assert_eq!(s.shown_line(), 15);
+    s.wait("main's stack", |a| a.thread != worker && a.frames.iter().any(|f| f.name == "main"));
+    // It is waiting in join, or not even done starting the worker, which leaves the view on the library's code.
+    let main_frame = s.app.frames.iter().position(|f| f.name == "main").unwrap();
+    if s.app.frame != main_frame {
+        s.key(KeyCode::Char('4'));
+        s.app.stack.select(Some(main_frame - 1));
+        s.key(KeyCode::Char('j'));
+        s.wait("main's variables", |a| a.frame == main_frame && a.vars.rows.iter().any(|v| v.name == "ages"));
+    }
+    assert!([14, 15].contains(&s.shown_line()), "line {}", s.shown_line());
     // Standard containers are summarised.
     let ages = s.var("ages").unwrap();
     assert!(ages.contains("size=1"), "ages = {ages}");
