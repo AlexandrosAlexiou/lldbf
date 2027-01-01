@@ -1,10 +1,10 @@
 //! Drawing. Reads `App`, and records the geometry it used so mouse clicks and paging can refer to it.
 
-use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Clear, List, ListItem, ListState, Paragraph, Wrap};
+use ratatui::Frame;
 
 use crate::app::{App, Ask, BpEdit, BpKind, Cat, State, Tab, Tree};
 use crate::theme;
@@ -67,9 +67,9 @@ fn status_bar(f: &mut Frame, app: &App, area: Rect) {
     };
     let target = app.cfg.pid.map_or(file_name(&app.cfg.program).to_string(), |pid| format!("pid {pid}"));
     let mut left = vec![
-        Span::styled(" lldbf ", bold(theme::bg()).bg(theme::accent())),
+        Span::styled(" lldbf ", bold(theme::accent())),
         Span::styled(format!(" {target} "), bold(theme::fg())),
-        Span::styled(format!(" {badge} "), bold(theme::bg()).bg(color)),
+        Span::styled(format!(" {badge} "), bold(color)),
         Span::styled(format!(" {}", app.status), fg(theme::fg())),
     ];
     if let Some(fr) = app.frames.get(app.frame).filter(|_| app.state == State::Stopped) {
@@ -546,9 +546,9 @@ fn help(f: &mut Frame, area: Rect) {
 
 #[cfg(test)]
 mod tests {
-    use ratatui::Terminal;
     use ratatui::backend::TestBackend;
     use ratatui::widgets::ListState;
+    use ratatui::Terminal;
 
     use super::*;
     use crate::app::{Bp, Config, Exc, Prompt, Var};
@@ -563,6 +563,18 @@ mod tests {
         terminal.draw(|f| draw(f, app)).unwrap();
         let buf = terminal.backend().buffer();
         buf.content.chunks(buf.area.width.max(1) as usize).map(|row| row.iter().map(|c| c.symbol()).collect::<String>().trim_end().to_string() + "\n").collect()
+    }
+
+    #[test]
+    fn nothing_above_the_tabs_has_their_colour() {
+        for state in [State::Starting, State::Ready, State::Running, State::Stopped, State::Exited] {
+            let mut a = app();
+            a.state = state;
+            let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+            terminal.draw(|f| draw(f, &mut a)).unwrap();
+            let row = &terminal.backend().buffer().content[..80];
+            assert!(row.iter().all(|c| c.bg == theme::bg_dark()));
+        }
     }
 
     /// Something in every pane.
