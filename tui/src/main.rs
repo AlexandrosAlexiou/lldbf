@@ -9,13 +9,14 @@ mod ui;
 
 use std::io::stdout;
 use std::process::ExitCode;
-use std::sync::mpsc;
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::time::{Duration, Instant};
 use std::{env, fs, panic, thread};
 
 use ratatui::crossterm::event::{self, DisableMouseCapture, EnableMouseCapture};
 use ratatui::crossterm::execute;
 
-use app::{App, Backend, Bp, BpKind, Config, Msg};
+use app::{App, Backend, Bp, BpKind, Config, Msg, State};
 
 const USAGE: &str = "\
 Usage: lldbf [options] <program> [program args...]
@@ -205,17 +206,29 @@ fn main() -> ExitCode {
 
     app.start(false);
     let mut result = Ok(());
+    let mut still = None;
     while !app.quit {
-        if let Err(e) = terminal.draw(|f| ui::draw(f, &mut app)) {
+        if still.is_none()
+            && let Err(e) = terminal.draw(|f| ui::draw(f, &mut app))
+        {
             result = Err(e);
             break;
         }
-        let Ok(msg) = rx.recv() else { break };
-        app.handle(msg);
+        let msg = match still {
+            Some(until) => rx.recv_timeout(until - Instant::now().min(until)),
+            None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+        };
+        let before = app.state;
+        match msg {
+            Ok(msg) => app.handle(msg),
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
         // The adapter answers in bursts; take what is already there and redraw once.
         while let Ok(msg) = rx.try_recv() {
             app.handle(msg);
         }
+        still = stands_still(still, before, &app, Instant::now());
     }
     app.shutdown();
     let _ = execute!(stdout(), DisableMouseCapture);
@@ -229,9 +242,31 @@ fn main() -> ExitCode {
     }
 }
 
+/// Until when to leave the screen as it is. Most steps are over at once: to show that the program runs in between would only flicker.
+fn stands_still(still: Option<Instant>, before: State, app: &App, now: Instant) -> Option<Instant> {
+    let resumed = before != State::Running && app.state == State::Running;
+    still.or(resumed.then(|| now + Duration::from_millis(100))).filter(|until| now < *until && app.is_busy())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_short_run_is_not_shown() {
+        let mut app = App::new(Config::default(), "/no/such/adapter".into(), mpsc::channel().0, Vec::new());
+        let now = Instant::now();
+        let later = |ms| now + Duration::from_millis(ms);
+        app.state = State::Running;
+        let still = stands_still(None, State::Stopped, &app, now);
+        assert_eq!(still, Some(later(100)));
+        // It is not put off any further, so the screen moves while a key for steps is held down.
+        assert_eq!(stands_still(still, State::Stopped, &app, later(60)), still);
+        assert_eq!(stands_still(still, State::Running, &app, later(100)), None);
+        assert_eq!(stands_still(None, State::Running, &app, later(200)), None);
+        app.state = State::Stopped;
+        assert_eq!(stands_still(still, State::Running, &app, later(5)), None);
+    }
 
     fn parsed(args: &[&str]) -> Result<Option<(Config, Vec<Bp>)>, String> {
         parse(args.iter().map(|a| a.to_string()))

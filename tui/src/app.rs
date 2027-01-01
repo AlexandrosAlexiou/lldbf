@@ -691,6 +691,11 @@ impl App {
         self.pending.len() <= usize::from(self.state == State::Ready)
     }
 
+    /// The program runs, or there are answers to come about where it has stopped.
+    pub fn is_busy(&self) -> bool {
+        self.state == State::Running || !self.pending.is_empty()
+    }
+
     pub fn handle(&mut self, msg: Msg) {
         match msg {
             Msg::Input(Event::Key(k)) => self.on_key(k),
